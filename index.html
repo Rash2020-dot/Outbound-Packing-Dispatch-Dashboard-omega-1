@@ -1536,6 +1536,7 @@
     const summaryBanner = document.getElementById("summaryBanner");
     const categorySummaryWrap = document.getElementById("categorySummaryWrap");
     const mainTableTitle = document.getElementById("mainTableTitle");
+    const pickingTable = document.getElementById("pickingTable");
     const pickingTableBody = document.getElementById("pickingTableBody");
     const deliverySummaryWrap = document.getElementById("deliverySummaryWrap");
     const orientationStyle = document.getElementById("page-orientation-style");
@@ -2277,12 +2278,24 @@
 
       const d = lastReportData;
       const isSupplier = currentListType === "supplier";
-      const reportTitleText = isSupplier ? "OMEGA LINE SUPPLIER LIST" : "OMEGA LINE PACKING LIST";
+      const reportTitleText = d.packingOnly
+        ? "PACKING MATERIAL DELIVERY REPORT"
+        : (isSupplier ? "OMEGA LINE SUPPLIER LIST" : "OMEGA LINE PACKING LIST");
       const sortLabelText = isSupplier ? "Sorted: Material \u2192 S.Bin \u2192 HU" : "Sorted: S.Bin \u2192 Material \u2192 HU";
       const tableHeadingText = isSupplier ? "Supplier List (Sorted: Material \u2192 S.Bin \u2192 HU)" : "Packing List (Sorted: S.Bin \u2192 Material \u2192 HU)";
 
       // Sort picking rows according to active list type
       d.pickingRows = sortRowsForListType(d.pickingRows, currentListType);
+
+      if (d.packingOnly) {
+        categorySummaryWrap.style.display = "none";
+        mainTableTitle.style.display = "none";
+        pickingTable.style.display = "none";
+      } else {
+        categorySummaryWrap.style.display = "block";
+        mainTableTitle.style.display = "block";
+        pickingTable.style.display = "table";
+      }
 
       // Update Top Summary Banner
       summaryBanner.innerHTML = `
@@ -2293,9 +2306,9 @@
           <div class="summary-meta-items">
             <span class="summary-pill">${escapeHtml(d.dateVal)}</span>
             <span class="summary-pill">${escapeHtml(d.timeVal)}</span>
-            <span class="summary-pill">Unit Count: ${d.unitCount}</span>
+            ${d.packingOnly ? "" : `<span class="summary-pill">Unit Count: ${d.unitCount}</span>`}
             <span class="summary-pill">${d.obdPadded} OBD</span>
-            <span class="summary-pill">Total Qty: ${formatQty(d.useTotalQty)}</span>
+            <span class="summary-pill">Total Qty: ${formatQty(d.packingOnly ? d.totalPackingQty : d.useTotalQty)}</span>
             ${d.refVal ? `<span class="summary-pill">Ref: ${escapeHtml(d.refVal)}</span>` : ""}
           </div>
         </div>
@@ -2402,12 +2415,16 @@
         deliverySummaryWrap.innerHTML = "";
       }
 
-      const filePrefix = isSupplier ? "Supplier_List_OMEGA1" : "Packing_List_OMEGA1";
+      const filePrefix = d.packingOnly
+        ? "Packing_Materials"
+        : (isSupplier ? "Supplier_List_OMEGA1" : "Packing_List_OMEGA1");
       currentRefForFile = d.refVal
         ? `${filePrefix}_${d.refVal.replace(/[^a-zA-Z0-9_-]/g, "_")}`
         : `${filePrefix}_${d.dateVal.replace(/\//g, "-")}`;
 
-      previewMetaCount.textContent = `${d.unitCount} OMEGA 1 Units | ${d.obdCount} OBDs | ${d.sortedCategories.length} Categories | ${d.packingRows.length} Packing Material Line(s)`;
+      previewMetaCount.textContent = d.packingOnly
+        ? `${d.obdCount} OBDs | ${d.packingRows.length} Packing Material Line(s) | Qty: ${formatQty(d.totalPackingQty)}`
+        : `${d.unitCount} OMEGA 1 Units | ${d.obdCount} OBDs | ${d.sortedCategories.length} Categories | ${d.packingRows.length} Packing Material Line(s)`;
     }
 
     // =========================================================================
@@ -2420,12 +2437,119 @@
         showAlert(errorBox, "Please upload File 1 (OUTBOUND File) first.");
         return;
       }
+
+      const selectedTOs = getEnteredToList();
+      const enteredPackingObds = getEnteredPackingObdList();
+
+      if (selectedTOs.length === 0 && enteredPackingObds.length === 0) {
+        showAlert(errorBox, "Please paste at least one TO Number or Packing Material OBD Number.");
+        return;
+      }
+
+      // Packing-material-only report: no TO / File 2 required.
+      if (selectedTOs.length === 0) {
+        const enteredObdNormMap = new Map();
+        for (const obd of enteredPackingObds) {
+          enteredObdNormMap.set(normalizeKey(obd), obd);
+        }
+
+        const matchedObdNorms = new Set();
+        const packingMatMap = new Map();
+        const partyLocations = new Set();
+
+        file1Rows.forEach((f1Row, idx) => {
+          if (!enteredObdNormMap.has(f1Row.deliveryNorm)) return;
+          matchedObdNorms.add(f1Row.deliveryNorm);
+
+          const f1Party = lookupFile1Party(f1Row.delivery);
+          if (f1Party) {
+            const partyName = f1Party.partyName || "";
+            const location = f1Party.location || "";
+            const combined = partyName && location
+              ? (partyName.toLowerCase() === location.toLowerCase() ? partyName : `${partyName} - ${location}`)
+              : partyName || location;
+            if (combined) partyLocations.add(combined);
+          }
+
+          const matKey = f1Row.materialUpper || `__EMPTY_${idx}`;
+          const groupKey = `${f1Row.deliveryNorm}|||${matKey}`;
+          if (!packingMatMap.has(groupKey)) {
+            packingMatMap.set(groupKey, {
+              material: f1Row.material,
+              itemDescription: f1Row.itemDescription,
+              deliveryQty: 0,
+              delivery: f1Row.delivery
+            });
+          }
+          const entry = packingMatMap.get(groupKey);
+          if (!entry.itemDescription && f1Row.itemDescription) {
+            entry.itemDescription = f1Row.itemDescription;
+          }
+          entry.deliveryQty += f1Row.deliveryQtyNum;
+        });
+
+        const missingPackingOBDs = [];
+        for (const [normKey, origVal] of enteredObdNormMap.entries()) {
+          if (!matchedObdNorms.has(normKey)) missingPackingOBDs.push(origVal);
+        }
+
+        if (matchedObdNorms.size === 0) {
+          showAlert(errorBox, "None of the pasted Packing Material OBD numbers were found in File 1.");
+          kpiGrid.style.display = "none";
+          previewShell.style.display = "none";
+          disableExportButtons();
+          return;
+        }
+
+        const packingRows = [...packingMatMap.values()].sort((a, b) => {
+          const cmp = collator.compare(a.delivery, b.delivery);
+          return cmp !== 0 ? cmp : collator.compare(a.material, b.material);
+        });
+        const totalPackingQty = packingRows.reduce((sum, row) => sum + row.deliveryQty, 0);
+
+        lastReportData = {
+          packingOnly: true,
+          partyLocationText: partyLocations.size > 0
+            ? [...partyLocations].join(" / ")
+            : "Party & Location Not Found in File 1",
+          dateVal: dateInput.value.trim(),
+          timeVal: timeInput.value.trim(),
+          refVal: refInput.value.trim(),
+          obdCount: matchedObdNorms.size,
+          obdPadded: String(matchedObdNorms.size).padStart(2, "0"),
+          unitCount: 0,
+          useTotalQty: 0,
+          sortedCategories: [],
+          pickingRows: [],
+          packingRows,
+          matchedPackingObdCount: matchedObdNorms.size,
+          totalPackingQty
+        };
+
+        renderCurrentReport();
+        previewShell.style.display = "block";
+        pdfBtn.disabled = false;
+        excelBtn.disabled = false;
+        printBtn.disabled = false;
+        kpiGrid.style.display = "grid";
+        kpiParty.textContent = lastReportData.partyLocationText;
+        kpiParty.title = lastReportData.partyLocationText;
+        kpiObds.textContent = `${lastReportData.obdPadded} OBD(s) matched`;
+        kpiRolls.textContent = "0";
+        kpiQty.textContent = formatQty(totalPackingQty);
+        kpiMatBin.textContent = `${packingRows.length} / ${packingRows.length} / 0`;
+
+        if (missingPackingOBDs.length > 0) {
+          showAlert(warnBox, `Packing Material OBD(s) not found in File 1: ${missingPackingOBDs.join(", ")}`);
+        }
+        return;
+      }
+
       if (file2Rows.length === 0) {
         showAlert(errorBox, "Please upload File 2 (OPEN TO REPORT) first.");
         return;
       }
 
-      const selectedTOs = getEnteredToList();
       if (selectedTOs.length === 0) {
         showAlert(errorBox, "Please select or paste at least one TO Number.");
         return;
@@ -2535,7 +2659,6 @@
       kpiGrid.style.display = "grid";
 
       // Table 3: Packing Material OBDs from File 1
-      const enteredPackingObds = getEnteredPackingObdList();
       const missingPackingOBDs = [];
       let sortedPackingRows = [];
       let matchedPackingObdCount = 0;
@@ -2590,6 +2713,7 @@
 
       // Store state & render
       lastReportData = {
+        packingOnly: false,
         partyLocationText,
         dateVal,
         timeVal,
@@ -2674,51 +2798,53 @@
         const sortedMainRows = sortRowsForListType(lastReportData.pickingRows, currentListType);
         const sheet2Name = currentListType === "supplier" ? "Supplier List" : "Packing List";
 
-        // Sheet 1: Main Category Summary
-        const aoa1 = [["Main Category", "Unit Count", "Total Quantity"]];
-        for (const c of lastReportData.sortedCategories) {
-          const catTotal = c.huQty > 0 ? c.huQty : c.toQty;
-          aoa1.push([c.category, c.rolls, catTotal]);
-        }
-        aoa1.push([
-          `Total (${lastReportData.sortedCategories.length} Categories)`,
-          lastReportData.unitCount,
-          lastReportData.useTotalQty
-        ]);
-        const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
-        autoFitSheetColumns(ws1, aoa1);
-        XLSX.utils.book_append_sheet(wb, ws1, "Category Summary");
-
-        // Sheet 2: Main Picking / Supplier List (Sorted per active mode)
-        const aoa2 = [[
-          "TO Num",
-          "TO Item",
-          "Material",
-          "S.Typ",
-          "S.Bin",
-          "HU",
-          "TO quantity",
-          "CHECK",
-          "D.Bin",
-          "HU quantity"
-        ]];
-        for (const row of sortedMainRows) {
-          aoa2.push([
-            String(row.toNum ?? ""),
-            String(row.toItem ?? ""),
-            String(row.material ?? ""),
-            String(row.sTyp ?? ""),
-            String(row.sBin ?? ""),
-            String(row.hu ?? ""),
-            toExcelQtyCell(row.toQtyRaw, row.toQtyNum),
-            String(row.check ?? ""),
-            String(row.dBin ?? ""),
-            toExcelQtyCell(row.huQtyRaw, row.huQtyNum)
+        if (!lastReportData.packingOnly) {
+          // Sheet 1: Main Category Summary
+          const aoa1 = [["Main Category", "Unit Count", "Total Quantity"]];
+          for (const c of lastReportData.sortedCategories) {
+            const catTotal = c.huQty > 0 ? c.huQty : c.toQty;
+            aoa1.push([c.category, c.rolls, catTotal]);
+          }
+          aoa1.push([
+            `Total (${lastReportData.sortedCategories.length} Categories)`,
+            lastReportData.unitCount,
+            lastReportData.useTotalQty
           ]);
+          const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
+          autoFitSheetColumns(ws1, aoa1);
+          XLSX.utils.book_append_sheet(wb, ws1, "Category Summary");
+
+          // Sheet 2: Main Picking / Supplier List (Sorted per active mode)
+          const aoa2 = [[
+            "TO Num",
+            "TO Item",
+            "Material",
+            "S.Typ",
+            "S.Bin",
+            "HU",
+            "TO quantity",
+            "CHECK",
+            "D.Bin",
+            "HU quantity"
+          ]];
+          for (const row of sortedMainRows) {
+            aoa2.push([
+              String(row.toNum ?? ""),
+              String(row.toItem ?? ""),
+              String(row.material ?? ""),
+              String(row.sTyp ?? ""),
+              String(row.sBin ?? ""),
+              String(row.hu ?? ""),
+              toExcelQtyCell(row.toQtyRaw, row.toQtyNum),
+              String(row.check ?? ""),
+              String(row.dBin ?? ""),
+              toExcelQtyCell(row.huQtyRaw, row.huQtyNum)
+            ]);
+          }
+          const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
+          autoFitSheetColumns(ws2, aoa2);
+          XLSX.utils.book_append_sheet(wb, ws2, sheet2Name);
         }
-        const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
-        autoFitSheetColumns(ws2, aoa2);
-        XLSX.utils.book_append_sheet(wb, ws2, sheet2Name);
 
         // Sheet 3: Packing Material & Delivery Summary
         const aoa3 = [["Material", "Item Description", "Delivery Quantity", "Delivery"]];
