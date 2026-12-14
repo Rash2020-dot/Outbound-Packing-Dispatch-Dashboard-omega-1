@@ -1278,7 +1278,7 @@
         </div>
         <div class="omega-filter-actions">
           <span id="omegaFilterMeta" class="to-paste-status">OMEGA 1 codes active</span>
-          <button type="button" class="mini-btn" id="manageOmega2Btn">Manage OMEGA 2 Codes / Categories</button>
+          <button type="button" class="mini-btn" id="manageOmega1Btn">Manage OMEGA 1 Codes / Categories</button>
         </div>
       </div>
     </section>
@@ -1565,20 +1565,20 @@
       }
     }
 
-    const OMEGA2_STORAGE_KEY = "omega2ShortCodeCategoriesV1";
-    let omega2CategoryOverrides = new Map();
+    const OMEGA1_STORAGE_KEY = "omega1ShortCodeCategoriesV1";
+    let omega1CategoryOverrides = new Map();
     try {
-      const savedOmega2 = JSON.parse(localStorage.getItem(OMEGA2_STORAGE_KEY) || "null");
-      if (Array.isArray(savedOmega2)) {
-        omega2CategoryOverrides = new Map(savedOmega2);
+      const savedOmega1 = JSON.parse(localStorage.getItem(OMEGA1_STORAGE_KEY) || "null");
+      if (Array.isArray(savedOmega1)) {
+        omega1CategoryOverrides = new Map(savedOmega1);
       }
     } catch (e) {
-      omega2CategoryOverrides = new Map();
+      omega1CategoryOverrides = new Map();
     }
 
-    if (omega2CategoryOverrides.size === 0) {
+    if (omega1CategoryOverrides.size === 0) {
       shortCodeMap.forEach((info, code) => {
-        if (info.wh === "OMEGA 2") omega2CategoryOverrides.set(code, info.mainCategory);
+        if (info.wh === "OMEGA 1") omega1CategoryOverrides.set(code, info.mainCategory);
       });
     }
 
@@ -1586,9 +1586,10 @@
       const mat = String(material || "").trim().toUpperCase();
       if (!mat) return null;
       const code = mat.substring(0, 4);
-      const overrideCategory = omega2CategoryOverrides.get(code);
-      if (overrideCategory) {
-        return { shortCode: code, mainCategory: overrideCategory, wh: "OMEGA 2" };
+      const overrideCategory = omega1CategoryOverrides.get(code);
+      const masterInfo = shortCodeMap.get(code);
+      if (overrideCategory && (!masterInfo || masterInfo.wh === "OMEGA 1")) {
+        return { shortCode: code, mainCategory: overrideCategory, wh: "OMEGA 1" };
       }
       return shortCodeMap.get(code) || null;
     }
@@ -1904,7 +1905,7 @@
             wh,
             mainCategory,
             isOmega1: wh === "OMEGA 1",
-            isOmega2: omega2CategoryOverrides.has(material.toUpperCase().substring(0, 4)) || wh === "OMEGA 2"
+            isOmega2: wh === "OMEGA 2"
           };
 
           item.toQtyNum = parseNumeric(item.toQtyRaw);
@@ -3072,7 +3073,7 @@
   <div class="omega-modal-backdrop" id="omegaModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="omegaModalTitle">
     <div class="omega-modal">
       <div class="omega-modal-header">
-        <span id="omegaModalTitle">OMEGA 2 Material Short Codes &amp; Categories</span>
+        <span id="omegaModalTitle">OMEGA 1 Material Short Codes &amp; Categories</span>
         <button type="button" class="omega-modal-close" id="closeOmegaModal" aria-label="Close">&times;</button>
       </div>
       <div class="omega-modal-body">
@@ -3080,11 +3081,11 @@
           Enter one code and category per line: <strong>CODE|CATEGORY</strong><br />
           Categories: <strong>OTHER ACCESSORIES, ELASTIC, THREAD, FABRIC, LACE, CUP</strong>
         </p>
-        <textarea class="omega-code-editor" id="omega2CodeEditor" spellcheck="false"></textarea>
+        <textarea class="omega-code-editor" id="omega1CodeEditor" spellcheck="false"></textarea>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
-          <button type="button" class="mini-btn" id="resetOmega2Codes">Reset Default Codes</button>
-          <button type="button" class="mini-btn" id="cancelOmega2Codes">Cancel</button>
-          <button type="button" class="export-btn" id="saveOmega2Codes">Save &amp; Apply</button>
+          <button type="button" class="mini-btn" id="resetOmega1Codes">Reset Default Codes</button>
+          <button type="button" class="mini-btn" id="cancelOmega1Codes">Cancel</button>
+          <button type="button" class="export-btn" id="saveOmega1Codes">Save &amp; Apply</button>
         </div>
       </div>
     </div>
@@ -3093,7 +3094,7 @@
   <script>
     (() => {
       const backdrop = document.getElementById("omegaModalBackdrop");
-      const editor = document.getElementById("omega2CodeEditor");
+      const editor = document.getElementById("omega1CodeEditor");
       const radioInputs = [...document.querySelectorAll('input[name="omegaWarehouseFilter"]')];
       const topPillText = document.getElementById("omegaTopPillText");
       const filterMeta = document.getElementById("omegaFilterMeta");
@@ -3119,7 +3120,7 @@
       }
 
       function formatEditor() {
-        return [...omega2CategoryOverrides.entries()]
+        return [...omega1CategoryOverrides.entries()]
           .sort((a, b) => a[0].localeCompare(b[0]))
           .map(([code, category]) => `${code}|${category}`)
           .join("\n");
@@ -3129,17 +3130,14 @@
         if (!Array.isArray(file2Rows)) return;
         file2Rows.forEach(row => {
           const code = String(row.material || "").trim().toUpperCase().substring(0, 4);
-          const omega2Category = omega2CategoryOverrides.get(code);
-          if (omega2Category) {
-            row.wh = "OMEGA 2";
-            row.mainCategory = omega2Category;
-            row.isOmega2 = true;
-          } else {
-            const master = shortCodeMap.get(code);
-            row.wh = master ? master.wh : "UNKNOWN";
-            row.mainCategory = master ? master.mainCategory : "UNMAPPED";
-            row.isOmega2 = row.wh === "OMEGA 2";
-          }
+          const omega1Category = omega1CategoryOverrides.get(code);
+          const master = shortCodeMap.get(code);
+          row.wh = omega1Category && (!master || master.wh === "OMEGA 1")
+            ? "OMEGA 1"
+            : (master ? master.wh : "UNKNOWN");
+          row.mainCategory = omega1Category && (!master || master.wh === "OMEGA 1")
+            || (master ? master.mainCategory : "UNMAPPED");
+          row.isOmega2 = row.wh === "OMEGA 2";
           row.isOmega1 = row.wh === "OMEGA 1";
         });
       }
@@ -3154,25 +3152,25 @@
         backdrop.classList.remove("open");
       }
 
-      document.getElementById("manageOmega2Btn").addEventListener("click", openModal);
+      document.getElementById("manageOmega1Btn").addEventListener("click", openModal);
       document.getElementById("closeOmegaModal").addEventListener("click", closeModal);
-      document.getElementById("cancelOmega2Codes").addEventListener("click", closeModal);
+      document.getElementById("cancelOmega1Codes").addEventListener("click", closeModal);
       backdrop.addEventListener("click", event => {
         if (event.target === backdrop) closeModal();
       });
 
-      document.getElementById("resetOmega2Codes").addEventListener("click", () => {
-        omega2CategoryOverrides = new Map();
+      document.getElementById("resetOmega1Codes").addEventListener("click", () => {
+        omega1CategoryOverrides = new Map();
         shortCodeMap.forEach((info, code) => {
-          if (info.wh === "OMEGA 2") omega2CategoryOverrides.set(code, info.mainCategory);
+          if (info.wh === "OMEGA 1") omega1CategoryOverrides.set(code, info.mainCategory);
         });
         editor.value = formatEditor();
-        localStorage.removeItem(OMEGA2_STORAGE_KEY);
+        localStorage.removeItem(OMEGA1_STORAGE_KEY);
         refreshFile2MasterInfo();
         if (typeof renderSupplierPicker === "function") renderSupplierPicker();
       });
 
-      document.getElementById("saveOmega2Codes").addEventListener("click", () => {
+      document.getElementById("saveOmega1Codes").addEventListener("click", () => {
         const parsed = new Map();
         for (const rawLine of editor.value.split(/[\r\n]+/)) {
           const line = rawLine.trim();
@@ -3183,14 +3181,14 @@
           parsed.set(code.substring(0, 4), normalizeCategory(parts[1]));
         }
         if (parsed.size === 0) {
-          alert("Please enter at least one OMEGA 2 short code.");
+          alert("Please enter at least one OMEGA 1 short code.");
           return;
         }
-        omega2CategoryOverrides = parsed;
-        localStorage.setItem(OMEGA2_STORAGE_KEY, JSON.stringify([...parsed.entries()]));
+        omega1CategoryOverrides = parsed;
+        localStorage.setItem(OMEGA1_STORAGE_KEY, JSON.stringify([...parsed.entries()]));
         refreshFile2MasterInfo();
         closeModal();
-        filterMeta.textContent = `${parsed.size} OMEGA 2 code(s) active`;
+        filterMeta.textContent = `${parsed.size} OMEGA 1 code(s) active`;
         if (typeof clearAlerts === "function") clearAlerts();
         if (typeof renderSupplierPicker === "function") renderSupplierPicker();
       });
@@ -3205,7 +3203,7 @@
         if (input.value === "OMEGA 1") {
           filterMeta.textContent = "OMEGA 1 codes active";
         } else if (input.value === "OMEGA 2") {
-          filterMeta.textContent = `${omega2CategoryOverrides.size} OMEGA 2 code(s) active`;
+          filterMeta.textContent = "OMEGA 2 codes active";
         } else {
           filterMeta.textContent = "OMEGA 1 + OMEGA 2 codes active";
         }
