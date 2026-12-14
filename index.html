@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Outbound Packing &amp; Dispatch Dashboard (OMEGA 1)</title>
+  <title>Outbound Packing &amp; Dispatch Dashboard (OMEGA 1 &amp; OMEGA 2)</title>
   <!-- SheetJS for reading & exporting Excel/CSV files -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <!-- html2pdf.js for direct PDF download -->
@@ -146,6 +146,102 @@
       background: rgba(59, 130, 246, 0.25);
       border-color: rgba(147, 197, 253, 0.45);
       color: #dbeafe;
+    }
+
+    .omega-filter-row {
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      border: 1px solid #bfdbfe;
+      background: #eff6ff;
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .omega-filter-options,
+    .omega-filter-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .omega-filter-options label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #1e3a8a;
+      cursor: pointer;
+    }
+
+    .omega-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(15, 23, 42, 0.72);
+    }
+
+    .omega-modal-backdrop.open {
+      display: flex;
+    }
+
+    .omega-modal {
+      width: min(620px, 100%);
+      max-height: 90vh;
+      overflow: auto;
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+    }
+
+    .omega-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 18px;
+      background: #0f172a;
+      color: #fff;
+      border-radius: 14px 14px 0 0;
+      font-weight: 800;
+    }
+
+    .omega-modal-close {
+      border: 0;
+      background: transparent;
+      color: #fff;
+      font-size: 22px;
+      cursor: pointer;
+    }
+
+    .omega-modal-body {
+      padding: 16px 18px 18px;
+    }
+
+    .omega-code-editor {
+      width: 100%;
+      min-height: 300px;
+      resize: vertical;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 10px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+
+    .omega-modal-help {
+      color: #64748b;
+      font-size: 12px;
+      margin: 8px 0 12px;
     }
 
     /* Main Container */
@@ -1120,14 +1216,14 @@
         </div>
         <div>
           <h1>Outbound Packing &amp; Dispatch Dashboard</h1>
-          <p>OMEGA 1 Only &bull; Packing List (S.Bin &rarr; Mat &rarr; HU) &amp; Supplier List (Mat &rarr; S.Bin &rarr; HU)</p>
+          <p>OMEGA 1 / OMEGA 2 Filter &bull; Packing List (S.Bin &rarr; Mat &rarr; HU) &amp; Supplier List (Mat &rarr; S.Bin &rarr; HU)</p>
         </div>
       </div>
 
       <div class="top-badges">
-        <div class="status-pill omega">
+        <div class="status-pill omega" id="omegaTopPill">
           <span class="dot" style="background:#60a5fa;"></span>
-          <span>Filter: OMEGA 1 (504 Codes)</span>
+          <span id="omegaTopPillText">Filter: OMEGA 1</span>
         </div>
         <div class="status-pill" id="topPill1">
           <span class="dot"></span>
@@ -1170,6 +1266,19 @@
             <div class="dz-title">2. OPEN TO REPORT (.xlsx / .csv)</div>
             <div class="dz-sub" id="file2Status">Drop file here or click to browse (TO Num, S.Bin, Material, HU, CHECK, D.Bin)</div>
           </div>
+        </div>
+      </div>
+
+      <div class="omega-filter-row">
+        <div class="omega-filter-options">
+          <strong>Filter Materials:</strong>
+          <label><input type="radio" name="omegaWarehouseFilter" value="OMEGA 1" checked /> OMEGA 1</label>
+          <label><input type="radio" name="omegaWarehouseFilter" value="OMEGA 2" /> OMEGA 2</label>
+          <label><input type="radio" name="omegaWarehouseFilter" value="BOTH" /> Both</label>
+        </div>
+        <div class="omega-filter-actions">
+          <span id="omegaFilterMeta" class="to-paste-status">OMEGA 1 codes active</span>
+          <button type="button" class="mini-btn" id="manageOmega2Btn">Manage OMEGA 2 Codes / Categories</button>
         </div>
       </div>
     </section>
@@ -1326,7 +1435,7 @@
       <div class="kpi-card indigo">
         <div class="kpi-label">Total Picked Quantity</div>
         <div class="kpi-value" id="kpiQty">0</div>
-        <div class="kpi-sub">Sum of HU / TO Qty</div>
+        <div class="kpi-sub">HU Quantity / TO Quantity</div>
       </div>
       <div class="kpi-card amber">
         <div class="kpi-label">Categories / Materials / Bins</div>
@@ -1456,10 +1565,32 @@
       }
     }
 
+    const OMEGA2_STORAGE_KEY = "omega2ShortCodeCategoriesV1";
+    let omega2CategoryOverrides = new Map();
+    try {
+      const savedOmega2 = JSON.parse(localStorage.getItem(OMEGA2_STORAGE_KEY) || "null");
+      if (Array.isArray(savedOmega2)) {
+        omega2CategoryOverrides = new Map(savedOmega2);
+      }
+    } catch (e) {
+      omega2CategoryOverrides = new Map();
+    }
+
+    if (omega2CategoryOverrides.size === 0) {
+      shortCodeMap.forEach((info, code) => {
+        if (info.wh === "OMEGA 2") omega2CategoryOverrides.set(code, info.mainCategory);
+      });
+    }
+
     function getMasterInfo(material) {
       const mat = String(material || "").trim().toUpperCase();
       if (!mat) return null;
-      return shortCodeMap.get(mat.substring(0, 4)) || null;
+      const code = mat.substring(0, 4);
+      const overrideCategory = omega2CategoryOverrides.get(code);
+      if (overrideCategory) {
+        return { shortCode: code, mainCategory: overrideCategory, wh: "OMEGA 2" };
+      }
+      return shortCodeMap.get(code) || null;
     }
 
     // Strips leading zeros (e.g. "0019144811" -> "19144811") for reliable TO & OBD matching
@@ -1478,6 +1609,7 @@
     let currentListType = "packing";      // "packing" (S.Bin->Mat->HU) | "supplier" (Mat->S.Bin->HU)
     let currentRefForFile = "Packing_List_OMEGA1";
     let lastReportData = null;
+    let activeOmegaFilter = "OMEGA 1";
 
     // DOM References
     const file1Input = document.getElementById("file1Input");
@@ -1771,7 +1903,8 @@
             huQtyRaw: getCol(r, ["HU quantity", "HU Qty"]),
             wh,
             mainCategory,
-            isOmega1: wh === "OMEGA 1"
+            isOmega1: wh === "OMEGA 1",
+            isOmega2: omega2CategoryOverrides.has(material.toUpperCase().substring(0, 4)) || wh === "OMEGA 2"
           };
 
           item.toQtyNum = parseNumeric(item.toQtyRaw);
@@ -1826,11 +1959,17 @@
     }
 
     // =========================================================================
-    // STEP 2A: RENDER SUPPLIER GROUPED TO PICKER (OMEGA 1 ONLY)
+    // STEP 2A: RENDER SUPPLIER GROUPED TO PICKER
     // =========================================================================
     function renderSupplierPicker() {
-      const omega1Rows = file2Rows.filter(r => r.isOmega1);
-      if (omega1Rows.length === 0) {
+      const filteredRows = file2Rows.filter(r =>
+        activeOmegaFilter === "BOTH"
+          ? (r.isOmega1 || r.isOmega2)
+          : activeOmegaFilter === "OMEGA 2"
+            ? r.isOmega2
+            : r.isOmega1
+      );
+      if (filteredRows.length === 0) {
         supplierPickerCard.style.display = "none";
         supplierGrid.innerHTML = "";
         return;
@@ -1839,7 +1978,7 @@
       supplierPickerCard.style.display = "block";
       const supplierMap = new Map();
 
-      for (const row of omega1Rows) {
+      for (const row of filteredRows) {
         const f1 = lookupFile1Party(row.dBin);
         let supName = "";
         let supLoc = "";
@@ -2308,7 +2447,10 @@
             <span class="summary-pill">${escapeHtml(d.timeVal)}</span>
             ${d.packingOnly ? "" : `<span class="summary-pill">Unit Count: ${d.unitCount}</span>`}
             <span class="summary-pill">${d.obdPadded} OBD</span>
-            <span class="summary-pill">Total Qty: ${formatQty(d.packingOnly ? d.totalPackingQty : d.useTotalQty)}</span>
+            ${d.packingOnly
+              ? `<span class="summary-pill">Total Qty: ${formatQty(d.totalPackingQty)}</span>`
+              : `<span class="summary-pill">HU Qty: ${formatQty(d.totalHuQty)}</span>
+                 <span class="summary-pill">TO Qty: ${formatQty(d.totalToQty)}</span>`}
             ${d.refVal ? `<span class="summary-pill">Ref: ${escapeHtml(d.refVal)}</span>` : ""}
           </div>
         </div>
@@ -2317,19 +2459,19 @@
       // Update Table 1: Category Summary
       let catRowsHtml = "";
       for (const c of d.sortedCategories) {
-        const catTotal = c.huQty > 0 ? c.huQty : c.toQty;
         catRowsHtml += `
           <tr>
             <td>${escapeHtml(c.category)}</td>
             <td class="num">${c.rolls}</td>
-            <td class="num">${formatQty(catTotal)}</td>
+            <td class="num">${formatQty(c.huQty)}</td>
+            <td class="num">${formatQty(c.toQty)}</td>
           </tr>
         `;
       }
 
       categorySummaryWrap.innerHTML = `
         <div class="section-sub-title">
-          <span>Main Category Summary (OMEGA 1)</span>
+          <span>Main Category Summary (${activeOmegaFilter})</span>
           <span>${sortLabelText}</span>
         </div>
         <table class="mat-table">
@@ -2337,7 +2479,8 @@
             <tr>
               <th>Main Category</th>
               <th class="num">Unit Count</th>
-              <th class="num">Total Quantity</th>
+              <th class="num">HU Quantity</th>
+              <th class="num">TO Quantity</th>
             </tr>
           </thead>
           <tbody>
@@ -2345,7 +2488,8 @@
             <tr class="mat-total-row">
               <td>Total (${d.sortedCategories.length} Categories)</td>
               <td class="num">${d.unitCount}</td>
-              <td class="num">${formatQty(d.useTotalQty)}</td>
+              <td class="num">${formatQty(d.totalHuQty)}</td>
+              <td class="num">${formatQty(d.totalToQty)}</td>
             </tr>
           </tbody>
         </table>
@@ -2417,7 +2561,9 @@
 
       const filePrefix = d.packingOnly
         ? "Packing_Materials"
-        : (isSupplier ? "Supplier_List_OMEGA1" : "Packing_List_OMEGA1");
+        : (isSupplier
+          ? `Supplier_List_${activeOmegaFilter.replace(" ", "_")}`
+          : `Packing_List_${activeOmegaFilter.replace(" ", "_")}`);
       currentRefForFile = d.refVal
         ? `${filePrefix}_${d.refVal.replace(/[^a-zA-Z0-9_-]/g, "_")}`
         : `${filePrefix}_${d.dateVal.replace(/\//g, "-")}`;
@@ -2519,6 +2665,8 @@
           obdPadded: String(matchedObdNorms.size).padStart(2, "0"),
           unitCount: 0,
           useTotalQty: 0,
+          totalHuQty: 0,
+          totalToQty: 0,
           sortedCategories: [],
           pickingRows: [],
           packingRows,
@@ -2567,18 +2715,24 @@
         return;
       }
 
-      // Filter strictly for OMEGA 1 data
-      const filtered = matchedSelectedRows.filter(r => r.isOmega1);
-      const excludedNonOmega1 = matchedSelectedRows.filter(r => !r.isOmega1);
+      // Apply the selected warehouse filter
+      const filtered = matchedSelectedRows.filter(r =>
+        activeOmegaFilter === "BOTH"
+          ? (r.isOmega1 || r.isOmega2)
+          : activeOmegaFilter === "OMEGA 2"
+            ? r.isOmega2
+            : r.isOmega1
+      );
+      const excludedNonOmega = matchedSelectedRows.filter(r => !filtered.includes(r));
       const unmappedCodes = [...new Set(
-        excludedNonOmega1
+        excludedNonOmega
           .filter(r => r.wh === "UNKNOWN")
           .map(r => r.materialUpper.substring(0, 4))
           .filter(Boolean)
       )];
 
       if (filtered.length === 0) {
-        showAlert(errorBox, `Matching TO rows found (${matchedSelectedRows.length}), but NONE belong to OMEGA 1.`);
+        showAlert(errorBox, `Matching TO rows found (${matchedSelectedRows.length}), but NONE belong to ${activeOmegaFilter}.`);
         kpiGrid.style.display = "none";
         previewShell.style.display = "none";
         disableExportButtons();
@@ -2654,7 +2808,7 @@
       kpiParty.title = partyLocationText;
       kpiObds.textContent = `${obdPadded} OBD(s) connected`;
       kpiRolls.textContent = `${unitCount}`;
-      kpiQty.textContent = formatQty(useTotalQty);
+      kpiQty.textContent = `HU ${formatQty(totalHuQty)} | TO ${formatQty(totalToQty)}`;
       kpiMatBin.textContent = `${categoryMap.size} / ${uniqueMaterials.size} / ${uniqueSBins.size}`;
       kpiGrid.style.display = "grid";
 
@@ -2722,6 +2876,8 @@
         obdPadded,
         unitCount,
         useTotalQty,
+        totalHuQty,
+        totalToQty,
         sortedCategories,
         pickingRows: filtered,
         packingRows: sortedPackingRows,
@@ -2800,15 +2956,15 @@
 
         if (!lastReportData.packingOnly) {
           // Sheet 1: Main Category Summary
-          const aoa1 = [["Main Category", "Unit Count", "Total Quantity"]];
+          const aoa1 = [["Main Category", "Unit Count", "HU Quantity", "TO Quantity"]];
           for (const c of lastReportData.sortedCategories) {
-            const catTotal = c.huQty > 0 ? c.huQty : c.toQty;
-            aoa1.push([c.category, c.rolls, catTotal]);
+            aoa1.push([c.category, c.rolls, c.huQty, c.toQty]);
           }
           aoa1.push([
             `Total (${lastReportData.sortedCategories.length} Categories)`,
             lastReportData.unitCount,
-            lastReportData.useTotalQty
+            lastReportData.totalHuQty,
+            lastReportData.totalToQty
           ]);
           const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
           autoFitSheetColumns(ws1, aoa1);
@@ -2911,6 +3067,153 @@
         pdfBtn.innerHTML = oldHTML;
       }
     });
+  </script>
+
+  <div class="omega-modal-backdrop" id="omegaModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="omegaModalTitle">
+    <div class="omega-modal">
+      <div class="omega-modal-header">
+        <span id="omegaModalTitle">OMEGA 2 Material Short Codes &amp; Categories</span>
+        <button type="button" class="omega-modal-close" id="closeOmegaModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="omega-modal-body">
+        <p class="omega-modal-help">
+          Enter one code and category per line: <strong>CODE|CATEGORY</strong><br />
+          Categories: <strong>OTHER ACCESSORIES, ELASTIC, THREAD, FABRIC, LACE, CUP</strong>
+        </p>
+        <textarea class="omega-code-editor" id="omega2CodeEditor" spellcheck="false"></textarea>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+          <button type="button" class="mini-btn" id="resetOmega2Codes">Reset Default Codes</button>
+          <button type="button" class="mini-btn" id="cancelOmega2Codes">Cancel</button>
+          <button type="button" class="export-btn" id="saveOmega2Codes">Save &amp; Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const backdrop = document.getElementById("omegaModalBackdrop");
+      const editor = document.getElementById("omega2CodeEditor");
+      const radioInputs = [...document.querySelectorAll('input[name="omegaWarehouseFilter"]')];
+      const topPillText = document.getElementById("omegaTopPillText");
+      const filterMeta = document.getElementById("omegaFilterMeta");
+
+      function normalizeCategory(value) {
+        const normalized = String(value || "").trim().toUpperCase();
+        const aliases = {
+          "O": "OTHER ACCESSORIES",
+          "OTHER": "OTHER ACCESSORIES",
+          "OTHER ACCESSORIES": "OTHER ACCESSORIES",
+          "E": "ELASTIC",
+          "ELASTIC": "ELASTIC",
+          "T": "THREAD",
+          "THREAD": "THREAD",
+          "F": "FABRIC",
+          "FABRIC": "FABRIC",
+          "L": "LACE",
+          "LACE": "LACE",
+          "C": "CUP",
+          "CUP": "CUP"
+        };
+        return aliases[normalized] || "OTHER ACCESSORIES";
+      }
+
+      function formatEditor() {
+        return [...omega2CategoryOverrides.entries()]
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([code, category]) => `${code}|${category}`)
+          .join("\n");
+      }
+
+      function refreshFile2MasterInfo() {
+        if (!Array.isArray(file2Rows)) return;
+        file2Rows.forEach(row => {
+          const code = String(row.material || "").trim().toUpperCase().substring(0, 4);
+          const omega2Category = omega2CategoryOverrides.get(code);
+          if (omega2Category) {
+            row.wh = "OMEGA 2";
+            row.mainCategory = omega2Category;
+            row.isOmega2 = true;
+          } else {
+            const master = shortCodeMap.get(code);
+            row.wh = master ? master.wh : "UNKNOWN";
+            row.mainCategory = master ? master.mainCategory : "UNMAPPED";
+            row.isOmega2 = row.wh === "OMEGA 2";
+          }
+          row.isOmega1 = row.wh === "OMEGA 1";
+        });
+      }
+
+      function openModal() {
+        editor.value = formatEditor();
+        backdrop.classList.add("open");
+        editor.focus();
+      }
+
+      function closeModal() {
+        backdrop.classList.remove("open");
+      }
+
+      document.getElementById("manageOmega2Btn").addEventListener("click", openModal);
+      document.getElementById("closeOmegaModal").addEventListener("click", closeModal);
+      document.getElementById("cancelOmega2Codes").addEventListener("click", closeModal);
+      backdrop.addEventListener("click", event => {
+        if (event.target === backdrop) closeModal();
+      });
+
+      document.getElementById("resetOmega2Codes").addEventListener("click", () => {
+        omega2CategoryOverrides = new Map();
+        shortCodeMap.forEach((info, code) => {
+          if (info.wh === "OMEGA 2") omega2CategoryOverrides.set(code, info.mainCategory);
+        });
+        editor.value = formatEditor();
+        localStorage.removeItem(OMEGA2_STORAGE_KEY);
+        refreshFile2MasterInfo();
+        if (typeof renderSupplierPicker === "function") renderSupplierPicker();
+      });
+
+      document.getElementById("saveOmega2Codes").addEventListener("click", () => {
+        const parsed = new Map();
+        for (const rawLine of editor.value.split(/[\r\n]+/)) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          const parts = line.split(/[|=,]/);
+          const code = (parts[0] || "").trim().toUpperCase();
+          if (!code) continue;
+          parsed.set(code.substring(0, 4), normalizeCategory(parts[1]));
+        }
+        if (parsed.size === 0) {
+          alert("Please enter at least one OMEGA 2 short code.");
+          return;
+        }
+        omega2CategoryOverrides = parsed;
+        localStorage.setItem(OMEGA2_STORAGE_KEY, JSON.stringify([...parsed.entries()]));
+        refreshFile2MasterInfo();
+        closeModal();
+        filterMeta.textContent = `${parsed.size} OMEGA 2 code(s) active`;
+        if (typeof clearAlerts === "function") clearAlerts();
+        if (typeof renderSupplierPicker === "function") renderSupplierPicker();
+      });
+
+      radioInputs.forEach(input => input.addEventListener("change", () => {
+        if (!input.checked) return;
+        activeOmegaFilter = input.value;
+        topPillText.textContent = input.value === "BOTH"
+          ? "Filter: OMEGA 1 + OMEGA 2"
+          : `Filter: ${input.value}`;
+
+        if (input.value === "OMEGA 1") {
+          filterMeta.textContent = "OMEGA 1 codes active";
+        } else if (input.value === "OMEGA 2") {
+          filterMeta.textContent = `${omega2CategoryOverrides.size} OMEGA 2 code(s) active`;
+        } else {
+          filterMeta.textContent = "OMEGA 1 + OMEGA 2 codes active";
+        }
+        if (typeof renderSupplierPicker === "function") renderSupplierPicker();
+      }));
+
+      filterMeta.textContent = "OMEGA 1 codes active";
+    })();
   </script>
 </body>
 </html>
